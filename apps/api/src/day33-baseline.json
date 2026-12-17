@@ -1,10 +1,10 @@
 {
-  "source": "Day 33 (deepseek-chat, ╨▒╨╡╨╖ ╨║╤Н╤И╨░ ╨╕ ╨╗╨╕╨╝╨╕╤В╨╛╨▓)",
+  "source": "Day 33 (deepseek-chat, без кэша и лимитов)",
   "createdAt": "2026-12-17T12:18:47.196Z",
   "runs": [
     {
       "scenarioId": "repeated-simple",
-      "title": "╨Я╨╛╨▓╤В╨╛╤А╤П╤О╤Й╨╕╨╡╤Б╤П ╨┐╤А╨╛╤Б╤В╤Л╨╡ ╨╖╨░╨┐╤А╨╛╤Б╤Л",
+      "title": "Повторяющиеся простые запросы",
       "requests": 4,
       "concurrency": 1,
       "summary": {
@@ -32,7 +32,7 @@
     },
     {
       "scenarioId": "simple-cheap",
-      "title": "╨Я╤А╨╛╤Б╤В╤Л╨╡ ╤Б╤Ж╨╡╨╜╨░╤А╨╕╨╕",
+      "title": "Простые сценарии",
       "requests": 4,
       "concurrency": 2,
       "summary": {
@@ -60,7 +60,7 @@
     },
     {
       "scenarioId": "complex-premium",
-      "title": "╨б╨╗╨╛╨╢╨╜╤Л╨╡ ╤Б╤Ж╨╡╨╜╨░╤А╨╕╨╕",
+      "title": "Сложные сценарии",
       "requests": 1,
       "concurrency": 1,
       "summary": {
@@ -88,7 +88,7 @@
     },
     {
       "scenarioId": "mixed-load",
-      "title": "╨б╨╝╨╡╤И╨░╨╜╨╜╨░╤П ╨┐╨░╤А╨░╨╗╨╗╨╡╨╗╤М╨╜╨░╤П ╨╜╨░╨│╤А╤Г╨╖╨║╨░",
+      "title": "Смешанная параллельная нагрузка",
       "requests": 6,
       "concurrency": 3,
       "summary": {
