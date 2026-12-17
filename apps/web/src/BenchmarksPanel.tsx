@@ -45,6 +45,7 @@ type ReportRow = {
 type BenchmarkReport = {
   generatedAt: string;
   baselineSource: string | null;
+  limits: { perMinute: number; perDay: number };
   rows: ReportRow[];
   totals: {
     requests: number;
@@ -59,6 +60,8 @@ type BenchmarkReport = {
     comparableD34CostUsd: number;
     baselineSavingsPct: number | null;
     baselineComparableScenarios: number;
+    rateLimitPassed: number;
+    rateLimitRejected: number;
   };
 };
 
@@ -84,6 +87,14 @@ function formatSavings(value: number | null): string {
 function formatRecord(record: Record<string, number> | undefined): string {
   const entries = Object.entries(record ?? {});
   return entries.length ? entries.map(([key, value]) => `${key}=${value}`).join(", ") : "—";
+}
+
+function formatThreads(count: number): string {
+  const mod10 = count % 10;
+  const mod100 = count % 100;
+  if (mod10 === 1 && mod100 !== 11) return `${count} поток`;
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return `${count} потока`;
+  return `${count} потоков`;
 }
 
 export function BenchmarksPanel({ onDataCleared }: { onDataCleared: () => Promise<void> | void }) {
@@ -262,6 +273,11 @@ export function BenchmarksPanel({ onDataCleared }: { onDataCleared: () => Promis
           <div className="bench-stat"><span>Стоимость Day 34</span><b>${totals.totalCostUsd.toFixed(5)}</b><small>токенов {totals.totalTokens}</small></div>
           <div className="bench-stat"><span>Изменение стоимости к Day 33</span><b>{formatSavings(totals.baselineSavingsPct)}</b><small>${totals.comparableD34CostUsd.toFixed(5)} против ${totals.baselineCostUsd.toFixed(5)} (сопоставимые сценарии)</small></div>
           <div className="bench-stat"><span>LLM-вызовы / кэш</span><b>{totals.modelCalls} / {totals.cacheHits}</b><small>кэш-хитов</small></div>
+          <div className="bench-stat">
+            <span>Лимит запросов пользователя</span>
+            <b>{report ? `${report.limits.perMinute}/мин · ${report.limits.perDay}/день` : "—"}</b>
+            <small>прошло по лимиту {totals.rateLimitPassed}, отклонено {totals.rateLimitRejected}</small>
+          </div>
         </div>
       ) : null}
 
@@ -304,7 +320,14 @@ export function BenchmarksPanel({ onDataCleared }: { onDataCleared: () => Promis
               const base = row.baseline?.summary;
               return (
                 <tr key={row.scenarioId} title={row.description}>
-                  <td><b>{row.title}</b></td>
+                  <td>
+                    <b>{row.title}</b>
+                    {row.latest ? (
+                      <small className="bench-row-params">
+                        {row.latest.params.requests} запросов / {formatThreads(row.latest.params.concurrency)}
+                      </small>
+                    ) : null}
+                  </td>
                   <td>{typeof base?.totalRequests === "number" ? `${base.ok ?? 0}/${base.totalRequests} (${base.errors ?? 0} ош.)` : "—"}</td>
                   <td>{typeof base?.errorRate === "number" ? `${(base.errorRate * 100).toFixed(1)}%` : "—"}</td>
                   <td>{typeof base?.p50Ms === "number" && typeof base?.p95Ms === "number" ? `${base.p50Ms} / ${base.p95Ms} мс` : "—"}</td>

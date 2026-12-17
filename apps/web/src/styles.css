@@ -130,6 +130,7 @@ p { margin-top: 0; }
 .bench-final-table th, .bench-final-table td { border-top: 1px solid #1e2c40; padding: 7px 8px; white-space: nowrap; }
 .bench-final-table tbody tr:first-child td { border-top: 0; }
 .bench-final-table td:first-child { white-space: normal; min-width: 170px; }
+.bench-row-params { display: block; margin-top: 3px; color: #7d91aa; font-size: 10px; line-height: 1.35; }
 .bench-total-row td { border-top: 1px solid #2b4d63 !important; background: #0d2837; color: #e8eef8; font-weight: 700; }
 .bench-delta.good { color: #86efac; font-weight: 700; }
 .bench-delta.bad { color: #fca5a5; font-weight: 700; }

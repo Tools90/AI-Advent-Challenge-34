@@ -99,13 +99,13 @@ const LLM_MAX_RETRIES = Math.max(0, Math.floor(numberEnv("LLM_MAX_RETRIES", 2)))
 const LLM_RETRY_BASE_DELAY_MS = numberEnv("LLM_RETRY_BASE_DELAY_MS", 300);
 const LLM_RETRY_MAX_DELAY_MS = numberEnv("LLM_RETRY_MAX_DELAY_MS", 2_000);
 const LLM_MAX_CONCURRENCY = Math.max(1, Math.floor(numberEnv("LLM_MAX_CONCURRENCY", 2)));
-const BENCHMARK_LLM_MAX_CONCURRENCY = Math.max(1, Math.floor(numberEnv("BENCHMARK_LLM_MAX_CONCURRENCY", 2)));
+const BENCHMARK_LLM_MAX_CONCURRENCY = Math.max(1, Math.floor(numberEnv("BENCHMARK_LLM_MAX_CONCURRENCY", 3)));
 const QUEUE_MAX_SIZE = Math.max(0, Math.floor(numberEnv("QUEUE_MAX_SIZE", 20)));
 const QUEUE_TIMEOUT_MS = numberEnv("QUEUE_TIMEOUT_MS", 15_000);
 const CIRCUIT_FAILURE_THRESHOLD = Math.max(1, Math.floor(numberEnv("CIRCUIT_BREAKER_FAILURE_THRESHOLD", 3)));
 const CIRCUIT_RESET_MS = numberEnv("CIRCUIT_BREAKER_RESET_MS", 30_000);
-const USER_RATE_LIMIT_PER_MINUTE = Math.max(0, Math.floor(numberEnv("USER_RATE_LIMIT_PER_MINUTE", 30)));
-const USER_RATE_LIMIT_PER_DAY = Math.max(0, Math.floor(numberEnv("USER_RATE_LIMIT_PER_DAY", 300)));
+const USER_RATE_LIMIT_PER_MINUTE = Math.max(0, Math.floor(numberEnv("USER_RATE_LIMIT_PER_MINUTE", 50)));
+const USER_RATE_LIMIT_PER_DAY = Math.max(0, Math.floor(numberEnv("USER_RATE_LIMIT_PER_DAY", 500)));
 const DAILY_BUDGET_USD = numberEnv("DAILY_BUDGET_USD", 1);
 const BUDGET_RESERVATION_USD = numberEnv("BUDGET_RESERVATION_USD", 0.01);
 const CACHE_ENABLED = process.env.CACHE_ENABLED !== "false";
@@ -1451,12 +1451,12 @@ function benchmarkTaskFor(scenario: (typeof BENCHMARK_SCENARIOS)[number], index:
     };
   }
   if (index % 5 === 0) {
-    return { message: `${complex} Вариант ${index + 1}.`, sessionId: `${runId}-mixed-c-${index}` };
+    return { message: `${complex} Смешанный запрос ${index + 1}.`, sessionId: `${runId}-mixed-c-${index}` };
   }
   if (index % 3 === 0) {
     return { message: repeatedMessage, sessionId: `${runId}-mixed-repeat` };
   }
-  return { message: `${simple} Вариант ${index + 1}.`, sessionId: `${runId}-mixed-s-${index % 4}` };
+  return { message: `${simple} Смешанный запрос ${index + 1}.`, sessionId: `${runId}-mixed-s-${index % 4}` };
 }
 
 async function runBenchmarkTask(
@@ -1596,7 +1596,17 @@ const BenchmarkRunRequestSchema = z.object({
   concurrency: z.coerce.number().int().min(1).max(10).optional(),
 });
 
-app.get("/api/benchmarks/scenarios", async () => ({ scenarios: BENCHMARK_SCENARIOS }));
+function benchmarkScenarioForClient(scenario: (typeof BENCHMARK_SCENARIOS)[number]) {
+  if (scenario.mode !== "rate_limit" || USER_RATE_LIMIT_PER_MINUTE <= 0) return scenario;
+  const requests = Math.max(scenario.defaultRequests, USER_RATE_LIMIT_PER_MINUTE + 5);
+  return {
+    ...scenario,
+    defaultRequests: requests,
+    description: `${scenario.description} Текущий лимит: ${USER_RATE_LIMIT_PER_MINUTE}/мин; сценарий отправит ${requests} запросов.`,
+  };
+}
+
+app.get("/api/benchmarks/scenarios", async () => ({ scenarios: BENCHMARK_SCENARIOS.map(benchmarkScenarioForClient) }));
 
 app.get("/api/benchmarks/results", async () => ({ runs: await loadBenchmarkResults() }));
 
@@ -1680,6 +1690,7 @@ app.get("/api/benchmarks/report", async () => {
   let baselineCostUsd = 0;
   let comparableD34CostUsd = 0;
   let baselineComparableScenarios = 0;
+  let rateLimitRejected = 0;
   for (const row of rows) {
     const summary = row.latest?.summary;
     if (!summary) continue;
@@ -1690,6 +1701,7 @@ app.get("/api/benchmarks/report", async () => {
     totalTokens += summary.totalTokens;
     modelCalls += summary.modelCalls;
     cacheHits += summary.cacheHits;
+    rateLimitRejected += summary.routeCounts?.rate_limit ?? 0;
     const baselineCost = row.baseline?.summary?.totalCostUsd;
     if (typeof baselineCost === "number") {
       baselineCostUsd += baselineCost;
@@ -1701,6 +1713,10 @@ app.get("/api/benchmarks/report", async () => {
   return {
     generatedAt: new Date().toISOString(),
     baselineSource: baselineDoc?.source ?? null,
+    limits: {
+      perMinute: USER_RATE_LIMIT_PER_MINUTE,
+      perDay: USER_RATE_LIMIT_PER_DAY,
+    },
     rows,
     totals: {
       requests,
@@ -1718,6 +1734,8 @@ app.get("/api/benchmarks/report", async () => {
           ? Math.round(((baselineCostUsd - comparableD34CostUsd) / baselineCostUsd) * 1_000) / 10
           : null,
       baselineComparableScenarios,
+      rateLimitPassed: Math.max(0, requests - rateLimitRejected),
+      rateLimitRejected,
     },
   };
 });
@@ -1727,7 +1745,11 @@ app.post("/api/benchmarks/run", async (request, reply) => {
   if (!parsed.success) return reply.status(400).send({ error: "Некорректные параметры сценария замера" });
   const scenario = BENCHMARK_SCENARIOS.find((item) => item.id === parsed.data.scenarioId);
   if (!scenario) return reply.status(404).send({ error: "Сценарий замера не найден" });
-  const requests = parsed.data.requests ?? scenario.defaultRequests;
+  const defaultRequests =
+    scenario.mode === "rate_limit" && USER_RATE_LIMIT_PER_MINUTE > 0
+      ? Math.max(scenario.defaultRequests, USER_RATE_LIMIT_PER_MINUTE + 5)
+      : scenario.defaultRequests;
+  const requests = parsed.data.requests ?? defaultRequests;
   const concurrency = parsed.data.concurrency ?? scenario.defaultConcurrency;
   resetCircuitBreakers("bench");
   const run = await executeBenchmarkScenario(scenario, requests, concurrency);
