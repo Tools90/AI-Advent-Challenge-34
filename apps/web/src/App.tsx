@@ -220,7 +220,7 @@ export function App() {
         </button>
       </nav>
 
-      <div className="grid">
+      <div className={mode === "trainer" ? "grid trainer-layout" : mode === "observer" ? "observer-layout" : "benchmarks-layout"}>
         <section className="card panel-column" style={{ display: mode === "benchmarks" ? "none" : undefined }}>
           <p className="eyebrow">Помощник</p>
           <div className="chat-head">
@@ -290,11 +290,11 @@ export function App() {
           {error && <div className="alert">{error}</div>}
         </section>
 
-        <section className="card panel-column" style={{ display: mode === "benchmarks" ? undefined : "none" }}>
+        <section className="card panel-column bench-space" style={{ display: mode === "benchmarks" ? undefined : "none" }}>
           <BenchmarksPanel onDataCleared={handleDataCleared} />
         </section>
 
-        <aside className="card panel-column">
+        <aside className="card panel-column" style={{ display: mode === "trainer" ? undefined : "none" }}>
           <p className="eyebrow">Расписание</p>
           <h2>Тренировки</h2>
           {workouts.length === 0 ? (

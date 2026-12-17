@@ -31,6 +31,9 @@ p { margin-top: 0; }
 .health.online .dot { background: #34d399; box-shadow: 0 0 12px #34d399; }
 .health.offline .dot { background: #fb7185; box-shadow: 0 0 12px #fb7185; }
 .grid { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(320px, 0.8fr); gap: 18px; align-items: start; }
+.observer-layout { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(320px, 0.8fr); gap: 18px; align-items: start; }
+.benchmarks-layout { display: block; }
+.benchmarks-layout .bench-space { width: 100%; }
 .card { border: 1px solid #1e2c40; border-radius: 22px; background: linear-gradient(150deg, rgba(17, 28, 46, 0.94), rgba(10, 17, 30, 0.97)); box-shadow: 0 24px 90px rgba(0, 0, 0, 0.28); padding: 22px; }
 .chat { display: flex; flex-direction: column; gap: 16px; min-height: 360px; max-height: 56vh; overflow: auto; padding: 4px 4px 16px; }
 .empty { color: #697d96; text-align: center; padding: 32px 12px; font-size: 13px; }
@@ -138,5 +141,6 @@ p { margin-top: 0; }
   .hero { display: block; }
   .health { margin-top: 16px; }
   .grid { grid-template-columns: 1fr; }
+  .observer-layout { grid-template-columns: 1fr; }
   .chat { max-height: 52vh; }
 }
