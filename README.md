@@ -29,6 +29,7 @@ Day 33 (AI Trainer, история, RAG, подтверждения, observer, P
 - retry только для timeout/network/429/5xx, `LLM_MAX_RETRIES=2`, экспоненциальная задержка;
 - circuit breaker на модель: 3 ошибки → открытие на 30 секунд (`CIRCUIT_BREAKER_FAILURE_THRESHOLD`, `CIRCUIT_BREAKER_RESET_MS`);
 - очередь LLM-запросов: `LLM_MAX_CONCURRENCY=2`, `QUEUE_MAX_SIZE=20`, `QUEUE_TIMEOUT_MS=15000`; переполнение/таймаут — понятные `503` с кодом `QUEUE_FULL` / `QUEUE_TIMEOUT`;
+- у чата пользователя и замеров **отдельные очереди и circuit breaker** (`LLM_MAX_CONCURRENCY` и `BENCHMARK_LLM_MAX_CONCURRENCY`): можно переключиться на вкладку чата и общаться, пока «Запустить все замеры» выполняется в фоне; отказной сценарий замеров не открывает breaker для пользовательских запросов; общий дневной бюджет и лимиты провайдера DeepSeek остаются общими;
 - при недоступной модели простой/сложный запрос получает понятный JSON `503` (`MODEL_UNAVAILABLE` / `MODEL_TIMEOUT`), confirm-действие выполняется локально и возвращает fallback-ответ;
 - симуляция отказа для замеров: заголовок `x-fault-model: error|timeout` (при `ALLOW_FAULT_INJECTION=true`) и `x-bypass-cache: 1`.
 

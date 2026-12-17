@@ -162,8 +162,8 @@ export const queueRejectionsTotal = new Counter({
 
 export const circuitBreakerState = new Gauge({
   name: "circuit_breaker_state",
-  help: "Circuit breaker state by model (1 = open, 0 = closed)",
-  labelNames: ["model"],
+  help: "Circuit breaker state by model and traffic scope (1 = open, 0 = closed)",
+  labelNames: ["model", "scope"],
   registers: [register],
 });
 

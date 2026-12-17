@@ -99,6 +99,7 @@ const LLM_MAX_RETRIES = Math.max(0, Math.floor(numberEnv("LLM_MAX_RETRIES", 2)))
 const LLM_RETRY_BASE_DELAY_MS = numberEnv("LLM_RETRY_BASE_DELAY_MS", 300);
 const LLM_RETRY_MAX_DELAY_MS = numberEnv("LLM_RETRY_MAX_DELAY_MS", 2_000);
 const LLM_MAX_CONCURRENCY = Math.max(1, Math.floor(numberEnv("LLM_MAX_CONCURRENCY", 2)));
+const BENCHMARK_LLM_MAX_CONCURRENCY = Math.max(1, Math.floor(numberEnv("BENCHMARK_LLM_MAX_CONCURRENCY", 2)));
 const QUEUE_MAX_SIZE = Math.max(0, Math.floor(numberEnv("QUEUE_MAX_SIZE", 20)));
 const QUEUE_TIMEOUT_MS = numberEnv("QUEUE_TIMEOUT_MS", 15_000);
 const CIRCUIT_FAILURE_THRESHOLD = Math.max(1, Math.floor(numberEnv("CIRCUIT_BREAKER_FAILURE_THRESHOLD", 3)));
@@ -548,7 +549,8 @@ class LlmQueue {
   }
 }
 
-const llmQueue = new LlmQueue(LLM_MAX_CONCURRENCY, QUEUE_MAX_SIZE, QUEUE_TIMEOUT_MS);
+const userLlmQueue = new LlmQueue(LLM_MAX_CONCURRENCY, QUEUE_MAX_SIZE, QUEUE_TIMEOUT_MS);
+const benchmarkLlmQueue = new LlmQueue(BENCHMARK_LLM_MAX_CONCURRENCY, QUEUE_MAX_SIZE, QUEUE_TIMEOUT_MS);
 
 function normalizeFaultMode(value: unknown): "error" | "timeout" | undefined {
   if (!ALLOW_FAULT_INJECTION) return undefined;
@@ -945,47 +947,61 @@ async function finishAgentTelemetry(telemetry: TelemetryState, status: number): 
   await appendTelemetry(event);
 }
 
+type BreakerScope = "user" | "bench";
 type ModelBreaker = { failures: number; openUntil: number };
 const modelBreakers = new Map<string, ModelBreaker>();
 
-function breakerFor(model: string): ModelBreaker {
-  let breaker = modelBreakers.get(model);
+function breakerKey(scope: BreakerScope, model: string): string {
+  return `${scope}:${model}`;
+}
+
+function breakerFor(scope: BreakerScope, model: string): ModelBreaker {
+  const key = breakerKey(scope, model);
+  let breaker = modelBreakers.get(key);
   if (!breaker) {
     breaker = { failures: 0, openUntil: 0 };
-    modelBreakers.set(model, breaker);
+    modelBreakers.set(key, breaker);
   }
   return breaker;
 }
 
-function resetCircuitBreakers(): void {
-  modelBreakers.clear();
+function resetCircuitBreakers(scope?: BreakerScope): void {
+  if (!scope) {
+    modelBreakers.clear();
+    circuitBreakerState.reset();
+    return;
+  }
+  const prefix = `${scope}:`;
+  for (const key of [...modelBreakers.keys()]) {
+    if (key.startsWith(prefix)) modelBreakers.delete(key);
+  }
   circuitBreakerState.reset();
 }
 
-function isBreakerOpen(model: string): boolean {
-  const breaker = breakerFor(model);
+function isBreakerOpen(scope: BreakerScope, model: string): boolean {
+  const breaker = breakerFor(scope, model);
   if (breaker.openUntil > Date.now()) return true;
   if (breaker.openUntil > 0) {
     breaker.openUntil = 0;
     breaker.failures = 0;
-    circuitBreakerState.set({ model }, 0);
+    circuitBreakerState.set({ model, scope }, 0);
   }
   return false;
 }
 
-function noteModelSuccess(model: string): void {
-  const breaker = breakerFor(model);
+function noteModelSuccess(scope: BreakerScope, model: string): void {
+  const breaker = breakerFor(scope, model);
   breaker.failures = 0;
   breaker.openUntil = 0;
-  circuitBreakerState.set({ model }, 0);
+  circuitBreakerState.set({ model, scope }, 0);
 }
 
-function noteModelFailure(model: string): void {
-  const breaker = breakerFor(model);
+function noteModelFailure(scope: BreakerScope, model: string): void {
+  const breaker = breakerFor(scope, model);
   breaker.failures += 1;
   if (breaker.failures >= CIRCUIT_FAILURE_THRESHOLD) {
     breaker.openUntil = Date.now() + CIRCUIT_RESET_MS;
-    circuitBreakerState.set({ model }, 1);
+    circuitBreakerState.set({ model, scope }, 1);
   }
 }
 
@@ -995,6 +1011,7 @@ type ModelCallOptions = {
   tools?: unknown;
   maxTokens?: number;
   faultMode?: "error" | "timeout";
+  breakerScope: BreakerScope;
 };
 
 async function callModelOnce(
@@ -1044,7 +1061,7 @@ async function callModelOnce(
       throw Object.assign(new Error("DeepSeek вернул пустой ответ"), { errorType: "provider_error", retryable: true });
     }
     observeModelCall(options.telemetry, { ok: true, durationMs: Date.now() - startedAt, usage: data.usage, model: options.model });
-    noteModelSuccess(options.model);
+    noteModelSuccess(options.breakerScope, options.model);
     return { content: message.content ?? "", tool_calls: message.tool_calls };
   } catch (error) {
     const errorType = classifyAiError(error);
@@ -1057,7 +1074,7 @@ async function callModelOnce(
         // ignore frozen errors
       }
     }
-    noteModelFailure(options.model);
+    noteModelFailure(options.breakerScope, options.model);
     throw error;
   }
 }
@@ -1107,10 +1124,11 @@ async function deepSeekChat(
     candidates.push(DEEPSEEK_MODEL_FALLBACK);
   }
   let lastError: unknown;
+  const breakerScope: BreakerScope = telemetry?.benchmarkId ? "bench" : "user";
   for (let index = 0; index < candidates.length; index += 1) {
     const candidate = candidates[index];
     if (!candidate) continue;
-    if (isBreakerOpen(candidate)) {
+    if (isBreakerOpen(breakerScope, candidate)) {
       lastError = Object.assign(new Error(`Модель ${candidate} временно недоступна (circuit breaker открыт)`), {
         errorType: "circuit_open",
         retryable: false,
@@ -1125,6 +1143,7 @@ async function deepSeekChat(
         tools: TOOL_DEFS,
         maxTokens: options?.maxTokens ?? (candidate === DEEPSEEK_MODEL_SIMPLE ? 400 : 900),
         faultMode: options?.faultMode,
+        breakerScope,
       });
     } catch (error) {
       lastError = error;
@@ -1710,7 +1729,7 @@ app.post("/api/benchmarks/run", async (request, reply) => {
   if (!scenario) return reply.status(404).send({ error: "Сценарий замера не найден" });
   const requests = parsed.data.requests ?? scenario.defaultRequests;
   const concurrency = parsed.data.concurrency ?? scenario.defaultConcurrency;
-  resetCircuitBreakers();
+  resetCircuitBreakers("bench");
   const run = await executeBenchmarkScenario(scenario, requests, concurrency);
   return { run };
 });
@@ -1866,7 +1885,8 @@ app.post("/api/agent/chat", async (request, reply) => {
 
   try {
     try {
-      slot = await llmQueue.acquire();
+      const queue = benchmarkId ? benchmarkLlmQueue : userLlmQueue;
+      slot = await queue.acquire();
     } catch (error) {
       const code = (error as { code?: string }).code ?? "QUEUE_FULL";
       const queueErrorType = code === "QUEUE_TIMEOUT" ? "queue_timeout" : "queue_full";
@@ -1979,7 +1999,7 @@ app.post("/api/agent/confirm", async (request, reply) => {
       throw Object.assign(new Error("Дневной бюджет сервиса исчерпан"), { errorType: "daily_budget_exceeded" });
     }
     reservationUsd = budget.reservationUsd;
-    slot = await llmQueue.acquire();
+    slot = await userLlmQueue.acquire();
     const final = await runAgent(messages, trace, true, telemetry, record.sessionId, telemetry.model);
     if (record.sessionId) {
       const historyAnswer = final.pendingActions.length
