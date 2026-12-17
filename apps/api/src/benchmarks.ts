@@ -133,7 +133,8 @@ export async function clearBenchmarkResults(): Promise<void> {
 
 export async function loadDay33Baseline(): Promise<unknown | null> {
   try {
-    return JSON.parse(await fs.readFile(DAY33_BASELINE_FILE, "utf8")) as unknown;
+    const raw = await fs.readFile(DAY33_BASELINE_FILE, "utf8");
+    return JSON.parse(raw.replace(/^\uFEFF/, "")) as unknown;
   } catch {
     return null;
   }
