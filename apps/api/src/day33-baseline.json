@@ -1,0 +1,118 @@
+﻿{
+  "source": "Day 33 (deepseek-chat, ╨▒╨╡╨╖ ╨║╤Н╤И╨░ ╨╕ ╨╗╨╕╨╝╨╕╤В╨╛╨▓)",
+  "createdAt": "2026-12-17T12:18:47.196Z",
+  "runs": [
+    {
+      "scenarioId": "repeated-simple",
+      "title": "╨Я╨╛╨▓╤В╨╛╤А╤П╤О╤Й╨╕╨╡╤Б╤П ╨┐╤А╨╛╤Б╤В╤Л╨╡ ╨╖╨░╨┐╤А╨╛╤Б╤Л",
+      "requests": 4,
+      "concurrency": 1,
+      "summary": {
+        "totalRequests": 4,
+        "ok": 4,
+        "errors": 0,
+        "errorRate": 0,
+        "p50Ms": 1386,
+        "p95Ms": 2126,
+        "maxMs": 2126,
+        "totalCostUsd": 0.004499,
+        "totalTokens": 15996,
+        "modelCalls": 8,
+        "cacheHits": 0,
+        "routeCounts": {
+          "uncached": 4
+        },
+        "statusCounts": {
+          "200": 4
+        },
+        "models": [
+          "deepseek-chat"
+        ]
+      }
+    },
+    {
+      "scenarioId": "simple-cheap",
+      "title": "╨Я╤А╨╛╤Б╤В╤Л╨╡ ╤Б╤Ж╨╡╨╜╨░╤А╨╕╨╕",
+      "requests": 4,
+      "concurrency": 2,
+      "summary": {
+        "totalRequests": 4,
+        "ok": 4,
+        "errors": 0,
+        "errorRate": 0,
+        "p50Ms": 1574,
+        "p95Ms": 2196,
+        "maxMs": 2196,
+        "totalCostUsd": 0.004201,
+        "totalTokens": 14253,
+        "modelCalls": 7,
+        "cacheHits": 0,
+        "routeCounts": {
+          "uncached": 4
+        },
+        "statusCounts": {
+          "200": 4
+        },
+        "models": [
+          "deepseek-chat"
+        ]
+      }
+    },
+    {
+      "scenarioId": "complex-premium",
+      "title": "╨б╨╗╨╛╨╢╨╜╤Л╨╡ ╤Б╤Ж╨╡╨╜╨░╤А╨╕╨╕",
+      "requests": 1,
+      "concurrency": 1,
+      "summary": {
+        "totalRequests": 1,
+        "ok": 1,
+        "errors": 0,
+        "errorRate": 0,
+        "p50Ms": 3282,
+        "p95Ms": 3282,
+        "maxMs": 3282,
+        "totalCostUsd": 0.001804,
+        "totalTokens": 5009,
+        "modelCalls": 2,
+        "cacheHits": 0,
+        "routeCounts": {
+          "uncached": 1
+        },
+        "statusCounts": {
+          "200": 1
+        },
+        "models": [
+          "deepseek-chat"
+        ]
+      }
+    },
+    {
+      "scenarioId": "mixed-load",
+      "title": "╨б╨╝╨╡╤И╨░╨╜╨╜╨░╤П ╨┐╨░╤А╨░╨╗╨╗╨╡╨╗╤М╨╜╨░╤П ╨╜╨░╨│╤А╤Г╨╖╨║╨░",
+      "requests": 6,
+      "concurrency": 3,
+      "summary": {
+        "totalRequests": 6,
+        "ok": 6,
+        "errors": 0,
+        "errorRate": 0,
+        "p50Ms": 1793,
+        "p95Ms": 6412,
+        "maxMs": 6412,
+        "totalCostUsd": 0.010716,
+        "totalTokens": 33554,
+        "modelCalls": 14,
+        "cacheHits": 0,
+        "routeCounts": {
+          "uncached": 6
+        },
+        "statusCounts": {
+          "200": 6
+        },
+        "models": [
+          "deepseek-chat"
+        ]
+      }
+    }
+  ]
+}
