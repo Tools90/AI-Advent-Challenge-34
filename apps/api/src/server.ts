@@ -1396,6 +1396,7 @@ type BenchmarkTask = {
   sessionId: string;
   faultMode?: "error" | "timeout";
   bypassCache?: boolean;
+  faultBudget?: boolean;
 };
 
 function benchmarkTaskFor(scenario: (typeof BENCHMARK_SCENARIOS)[number], index: number, runId: string): BenchmarkTask {
@@ -1422,6 +1423,14 @@ function benchmarkTaskFor(scenario: (typeof BENCHMARK_SCENARIOS)[number], index:
   if (scenario.mode === "rate_limit") {
     return { message: SIMPLE_BENCHMARK_MESSAGES[0] ?? "Сколько упражнений на спину?", sessionId: `${runId}-rate` };
   }
+  if (scenario.mode === "budget") {
+    return {
+      message: `${simple} Проверка бюджета ${index + 1}.`,
+      sessionId: `${runId}-budget-${index}`,
+      faultBudget: true,
+      bypassCache: true,
+    };
+  }
   if (index % 5 === 0) {
     return { message: `${complex} Вариант ${index + 1}.`, sessionId: `${runId}-mixed-c-${index}` };
   }
@@ -1444,6 +1453,7 @@ async function runBenchmarkTask(
     };
     if (task.faultMode) headers["x-fault-model"] = task.faultMode;
     if (task.bypassCache) headers["x-bypass-cache"] = "1";
+    if (task.faultBudget) headers["x-fault-budget"] = "1";
     const response = await fetch(`${BENCHMARK_BASE_URL}/api/agent/chat`, {
       method: "POST",
       headers,
@@ -1573,6 +1583,126 @@ app.get("/api/benchmarks/results", async () => ({ runs: await loadBenchmarkResul
 
 app.get("/api/benchmarks/baseline", async () => ({ baseline: await loadDay33Baseline() }));
 
+type BaselineSummaryView = {
+  totalRequests?: number;
+  ok?: number;
+  errors?: number;
+  errorRate?: number;
+  p50Ms?: number;
+  p95Ms?: number;
+  maxMs?: number;
+  totalCostUsd?: number;
+  totalTokens?: number;
+  modelCalls?: number;
+  cacheHits?: number;
+  models?: string[];
+  statusCounts?: Record<string, number>;
+  routeCounts?: Record<string, number>;
+};
+
+type BaselineDocument = {
+  source?: string;
+  createdAt?: string;
+  runs?: Array<{ scenarioId: string; title?: string; summary?: BaselineSummaryView }>;
+};
+
+app.get("/api/benchmarks/report", async () => {
+  const roundUsd = (value: number) => Math.round(value * 1_000_000) / 1_000_000;
+  const runs = await loadBenchmarkResults();
+  const latestByScenario = new Map<string, BenchmarkRunRecord>();
+  for (const run of runs) {
+    if (!latestByScenario.has(run.scenarioId)) latestByScenario.set(run.scenarioId, run);
+  }
+  const baselineDoc = (await loadDay33Baseline()) as BaselineDocument | null;
+  const baselineByScenario = new Map<string, { title?: string; summary?: BaselineSummaryView }>();
+  for (const baselineRun of baselineDoc?.runs ?? []) {
+    baselineByScenario.set(baselineRun.scenarioId, { title: baselineRun.title, summary: baselineRun.summary });
+  }
+
+  const rows = BENCHMARK_SCENARIOS.map((scenario) => {
+    const latest = latestByScenario.get(scenario.id) ?? null;
+    const base = baselineByScenario.get(scenario.id) ?? null;
+    const latestCost = latest?.summary.totalCostUsd;
+    const baseCost = base?.summary?.totalCostUsd;
+    let costDeltaPct: number | null = null;
+    if (typeof latestCost === "number" && typeof baseCost === "number") {
+      if (baseCost > 0) costDeltaPct = Math.round(((latestCost - baseCost) / baseCost) * 1_000) / 10;
+      else if (latestCost === 0) costDeltaPct = 0;
+    }
+    return {
+      scenarioId: scenario.id,
+      title: scenario.title,
+      description: scenario.description,
+      latest: latest
+        ? {
+            id: latest.id,
+            createdAt: latest.createdAt,
+            params: latest.params,
+            summary: latest.summary,
+          }
+        : null,
+      baseline: base
+        ? {
+            title: base.title ?? scenario.title,
+            summary: base.summary ?? {},
+          }
+        : null,
+      costDeltaPct,
+    };
+  });
+
+  let requests = 0;
+  let ok = 0;
+  let errors = 0;
+  let totalCostUsd = 0;
+  let totalTokens = 0;
+  let modelCalls = 0;
+  let cacheHits = 0;
+  let baselineCostUsd = 0;
+  let comparableD34CostUsd = 0;
+  let baselineComparableScenarios = 0;
+  for (const row of rows) {
+    const summary = row.latest?.summary;
+    if (!summary) continue;
+    requests += summary.totalRequests;
+    ok += summary.ok;
+    errors += summary.errors;
+    totalCostUsd += summary.totalCostUsd;
+    totalTokens += summary.totalTokens;
+    modelCalls += summary.modelCalls;
+    cacheHits += summary.cacheHits;
+    const baselineCost = row.baseline?.summary?.totalCostUsd;
+    if (typeof baselineCost === "number") {
+      baselineCostUsd += baselineCost;
+      comparableD34CostUsd += summary.totalCostUsd;
+      baselineComparableScenarios += 1;
+    }
+  }
+
+  return {
+    generatedAt: new Date().toISOString(),
+    baselineSource: baselineDoc?.source ?? null,
+    rows,
+    totals: {
+      requests,
+      ok,
+      errors,
+      errorRate: requests ? Math.round((errors / requests) * 10_000) / 10_000 : 0,
+      totalCostUsd: roundUsd(totalCostUsd),
+      totalTokens,
+      modelCalls,
+      cacheHits,
+      baselineCostUsd: roundUsd(baselineCostUsd),
+      comparableD34CostUsd: roundUsd(comparableD34CostUsd),
+      baselineSavingsPct:
+        baselineCostUsd > 0
+          ? Math.round(((baselineCostUsd - comparableD34CostUsd) / baselineCostUsd) * 1_000) / 10
+          : null,
+      baselineComparableScenarios,
+    },
+  };
+});
+
 app.post("/api/benchmarks/run", async (request, reply) => {
   const parsed = BenchmarkRunRequestSchema.safeParse(request.body);
   if (!parsed.success) return reply.status(400).send({ error: "Некорректные параметры сценария замера" });
@@ -1663,6 +1793,7 @@ app.post("/api/agent/chat", async (request, reply) => {
   const benchmarkId = headerString(request.headers["x-benchmark-id"]);
   const faultMode = normalizeFaultMode(headerString(request.headers["x-fault-model"]));
   const bypassCache = headerString(request.headers["x-bypass-cache"]) === "1";
+  const faultBudget = ALLOW_FAULT_INJECTION && headerString(request.headers["x-fault-budget"]) === "1";
   const repeated = isRepeatedRequest(`chat:${sessionId}:${requestHash(parsed.data.message.trim().toLowerCase())}`);
   if (repeated) agentRepeatedRequestsTotal.inc({ type: "chat" });
   const telemetry = createTelemetryState(
@@ -1714,7 +1845,9 @@ app.post("/api/agent/chat", async (request, reply) => {
     cacheRequestsTotal.inc({ result: "miss" });
   }
 
-  const budget = tryReserveBudget();
+  const budget = faultBudget
+    ? { ok: false, reservationUsd: 0, spentUsd: DAILY_BUDGET_USD, limitUsd: DAILY_BUDGET_USD, remainingUsd: 0 }
+    : tryReserveBudget();
   if (!budget.ok) {
     dailyBudgetRejectionsTotal.inc();
     telemetry.route = "budget_rejected";

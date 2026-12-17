@@ -25,37 +25,41 @@ type BenchmarkSummary = {
   models: string[];
 };
 
-type BenchmarkResult = {
-  index: number;
-  status: number;
-  ok: boolean;
-  durationMs: number;
-  answerPreview?: string;
-  error?: string;
-};
-
-type BenchmarkRun = {
-  id: string;
+type ReportRow = {
   scenarioId: string;
   title: string;
-  createdAt: string;
-  params: { requests: number; concurrency: number };
-  summary: BenchmarkSummary;
-  results: BenchmarkResult[];
+  description: string;
+  latest: {
+    id: string;
+    createdAt: string;
+    params: { requests: number; concurrency: number };
+    summary: BenchmarkSummary;
+  } | null;
+  baseline: {
+    title: string;
+    summary: Partial<BenchmarkSummary>;
+  } | null;
+  costDeltaPct: number | null;
 };
 
-type BaselineRun = {
-  scenarioId: string;
-  title?: string;
-  requests?: number;
-  concurrency?: number;
-  summary: Partial<BenchmarkSummary>;
-};
-
-type Baseline = {
-  source?: string;
-  createdAt?: string;
-  runs?: BaselineRun[];
+type BenchmarkReport = {
+  generatedAt: string;
+  baselineSource: string | null;
+  rows: ReportRow[];
+  totals: {
+    requests: number;
+    ok: number;
+    errors: number;
+    errorRate: number;
+    totalCostUsd: number;
+    totalTokens: number;
+    modelCalls: number;
+    cacheHits: number;
+    baselineCostUsd: number;
+    comparableD34CostUsd: number;
+    baselineSavingsPct: number | null;
+    baselineComparableScenarios: number;
+  };
 };
 
 async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
@@ -65,31 +69,45 @@ async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
   return data;
 }
 
+function formatDelta(value: number | null): string {
+  if (value === null) return "—";
+  return `${value > 0 ? "+" : ""}${value.toFixed(1)}%`;
+}
+
+function formatRecord(record: Record<string, number> | undefined): string {
+  const entries = Object.entries(record ?? {});
+  return entries.length ? entries.map(([key, value]) => `${key}=${value}`).join(", ") : "—";
+}
+
 export function BenchmarksPanel({ onDataCleared }: { onDataCleared: () => Promise<void> | void }) {
   const [scenarios, setScenarios] = useState<Scenario[]>([]);
-  const [runs, setRuns] = useState<BenchmarkRun[]>([]);
-  const [baseline, setBaseline] = useState<Baseline | null>(null);
+  const [report, setReport] = useState<BenchmarkReport | null>(null);
   const [selectedId, setSelectedId] = useState("");
-  const [requests, setRequests] = useState(10);
+  const [requests, setRequests] = useState(4);
   const [concurrency, setConcurrency] = useState(1);
   const [loading, setLoading] = useState(false);
+  const [runningAll, setRunningAll] = useState(false);
+  const [progress, setProgress] = useState("");
   const [clearing, setClearing] = useState<"all" | "bench" | null>(null);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
+
+  async function loadReport() {
+    const reportData = await fetchJson<BenchmarkReport>("/api/benchmarks/report");
+    setReport(reportData);
+  }
 
   useEffect(() => {
     let cancelled = false;
     void (async () => {
       try {
-        const [scenarioData, runData, baselineData] = await Promise.all([
+        const [scenarioData, reportData] = await Promise.all([
           fetchJson<{ scenarios: Scenario[] }>("/api/benchmarks/scenarios"),
-          fetchJson<{ runs: BenchmarkRun[] }>("/api/benchmarks/results"),
-          fetchJson<{ baseline: Baseline | null }>("/api/benchmarks/baseline"),
+          fetchJson<BenchmarkReport>("/api/benchmarks/report"),
         ]);
         if (cancelled) return;
         setScenarios(scenarioData.scenarios);
-        setRuns(runData.runs);
-        setBaseline(baselineData.baseline);
+        setReport(reportData);
         const first = scenarioData.scenarios[0];
         if (first) {
           setSelectedId(first.id);
@@ -106,6 +124,7 @@ export function BenchmarksPanel({ onDataCleared }: { onDataCleared: () => Promis
   }, []);
 
   const selected = scenarios.find((item) => item.id === selectedId) ?? null;
+  const busy = loading || runningAll || clearing !== null;
 
   function chooseScenario(scenario: Scenario) {
     setSelectedId(scenario.id);
@@ -114,23 +133,51 @@ export function BenchmarksPanel({ onDataCleared }: { onDataCleared: () => Promis
     setMessage("");
   }
 
-  async function runScenario() {
-    if (!selected || loading) return;
+  async function runSingle(scenario: Scenario, requestCount: number, parallel: number) {
+    await fetchJson<{ run: unknown }>("/api/benchmarks/run", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ scenarioId: scenario.id, requests: requestCount, concurrency: parallel }),
+    });
+  }
+
+  async function runSelected() {
+    if (!selected || busy) return;
     setLoading(true);
     setError("");
     setMessage("");
+    setProgress(`Сценарий: ${selected.title}`);
     try {
-      const data = await fetchJson<{ run: BenchmarkRun }>("/api/benchmarks/run", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ scenarioId: selected.id, requests, concurrency }),
-      });
-      setRuns((current) => [data.run, ...current].slice(0, 30));
-      setMessage(`Сценарий «${selected.title}» выполнен: ${data.run.summary.ok}/${data.run.summary.totalRequests} успешно.`);
+      await runSingle(selected, requests, concurrency);
+      await loadReport();
+      setMessage(`Сценарий «${selected.title}» выполнен.`);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Ошибка запуска сценария");
     } finally {
       setLoading(false);
+      setProgress("");
+    }
+  }
+
+  async function runAll() {
+    if (busy || scenarios.length === 0) return;
+    setRunningAll(true);
+    setError("");
+    setMessage("");
+    try {
+      for (let index = 0; index < scenarios.length; index += 1) {
+        const scenario = scenarios[index];
+        if (!scenario) continue;
+        setProgress(`${index + 1}/${scenarios.length} — ${scenario.title}`);
+        await runSingle(scenario, scenario.defaultRequests, scenario.defaultConcurrency);
+        await loadReport();
+      }
+      setMessage(`Все замеры выполнены: ${scenarios.length} сценариев. Итоговая таблица обновлена.`);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Ошибка запуска всех замеров");
+    } finally {
+      setRunningAll(false);
+      setProgress("");
     }
   }
 
@@ -141,7 +188,7 @@ export function BenchmarksPanel({ onDataCleared }: { onDataCleared: () => Promis
     setMessage("");
     try {
       await fetchJson<{ ok: boolean }>("/api/admin/clear", { method: "POST" });
-      setRuns([]);
+      await loadReport();
       setMessage("Пользовательские данные очищены; телеметрия и индексы сохранены.");
       await onDataCleared();
     } catch (reason) {
@@ -158,7 +205,7 @@ export function BenchmarksPanel({ onDataCleared }: { onDataCleared: () => Promis
     setMessage("");
     try {
       await fetchJson<{ ok: boolean }>("/api/benchmarks/results", { method: "DELETE" });
-      setRuns([]);
+      await loadReport();
       setMessage("Сводки и таблицы замеров очищены; телеметрия сохранена.");
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Ошибка очистки сводок замеров");
@@ -166,6 +213,8 @@ export function BenchmarksPanel({ onDataCleared }: { onDataCleared: () => Promis
       setClearing(null);
     }
   }
+
+  const totals = report?.totals;
 
   return (
     <div className="bench-panel">
@@ -175,10 +224,10 @@ export function BenchmarksPanel({ onDataCleared }: { onDataCleared: () => Promis
           <h2>Day 34: стоимость, лимиты и отказы</h2>
         </div>
         <div className="bench-actions">
-          <button className="secondary small danger" disabled={clearing !== null || loading} onClick={() => void clearAll()}>
+          <button className="secondary small danger" disabled={busy} onClick={() => void clearAll()}>
             {clearing === "all" ? "Очищаю…" : "Очистить"}
           </button>
-          <button className="secondary small" disabled={clearing !== null || loading} onClick={() => void clearBenchmarkSummaries()}>
+          <button className="secondary small" disabled={busy} onClick={() => void clearBenchmarkSummaries()}>
             {clearing === "bench" ? "Очищаю…" : "Очистить сводки замеров"}
           </button>
         </div>
@@ -189,45 +238,103 @@ export function BenchmarksPanel({ onDataCleared }: { onDataCleared: () => Promis
         Телеметрия и индексы не затрагиваются.
       </p>
 
-      {baseline?.runs?.length ? (
-        <details className="bench-baseline" open>
-          <summary>Базовый замер: {baseline.source ?? "Day 33"} {baseline.createdAt ? `(${baseline.createdAt})` : ""}</summary>
-          <table className="bench-table">
-            <thead>
-              <tr>
-                <th>Сценарий</th>
-                <th>Запросы</th>
-                <th>Ошибки</th>
-                <th>p50 / p95</th>
-                <th>Стоимость</th>
-                <th>Токены</th>
-                <th>LLM</th>
-                <th>Кэш</th>
-              </tr>
-            </thead>
-            <tbody>
-              {baseline.runs.map((item) => (
-                <tr key={item.scenarioId}>
-                  <td>{item.title ?? item.scenarioId}</td>
-                  <td>{item.summary.totalRequests ?? 0}</td>
-                  <td>{item.summary.errors ?? 0}</td>
-                  <td>{item.summary.p50Ms ?? 0} / {item.summary.p95Ms ?? 0} мс</td>
-                  <td>${(item.summary.totalCostUsd ?? 0).toFixed(5)}</td>
-                  <td>{item.summary.totalTokens ?? 0}</td>
-                  <td>{item.summary.modelCalls ?? 0}</td>
-                  <td>{item.summary.cacheHits ?? 0}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </details>
+      <div className="bench-run-row">
+        <button className="primary" disabled={busy || scenarios.length === 0} onClick={() => void runAll()}>
+          {runningAll ? "Выполняю все замеры…" : "Запустить все замеры"}
+        </button>
+        {runningAll ? <span className="bench-progress">{progress}</span> : null}
+      </div>
+      <p className="hint">
+        Одна кнопка последовательно запускает все {scenarios.length || 7} сценариев с демонстрационными параметрами (они совпадают с базовым замером Day 33 там, где он есть) и обновляет итоговую таблицу.
+      </p>
+
+      {totals ? (
+        <div className="bench-summary-grid">
+          <div className="bench-stat"><span>Запросов</span><b>{totals.requests}</b><small>ok {totals.ok} · ошибок {totals.errors}</small></div>
+          <div className="bench-stat"><span>Доля ошибок</span><b>{(totals.errorRate * 100).toFixed(1)}%</b><small>по всем сценариям</small></div>
+          <div className="bench-stat"><span>Стоимость Day 34</span><b>${totals.totalCostUsd.toFixed(5)}</b><small>токенов {totals.totalTokens}</small></div>
+          <div className="bench-stat"><span>Сопоставимо с Day 33</span><b>{totals.baselineSavingsPct === null ? "—" : `${totals.baselineSavingsPct > 0 ? "−" : "+"}${Math.abs(totals.baselineSavingsPct).toFixed(1)}%`}</b><small>${totals.comparableD34CostUsd.toFixed(5)} против ${totals.baselineCostUsd.toFixed(5)}</small></div>
+          <div className="bench-stat"><span>LLM-вызовы / кэш</span><b>{totals.modelCalls} / {totals.cacheHits}</b><small>кэш-хитов</small></div>
+        </div>
       ) : null}
 
+      <h3>Итоговая таблица замеров</h3>
+      {report?.baselineSource ? (
+        <p className="hint">
+          База сравнения: {report.baselineSource}. Сравнение стоимости — по сценариям, для которых есть базовый замер ({totals?.baselineComparableScenarios ?? 0}).
+        </p>
+      ) : null}
+      <div className="bench-table-wrap">
+        <table className="bench-table bench-final-table">
+          <thead>
+            <tr>
+              <th>Сценарий</th>
+              <th>Запросы / ошибки</th>
+              <th>Ошибки</th>
+              <th>p50 / p95</th>
+              <th>Day 34 $</th>
+              <th>Day 33 $</th>
+              <th>Δ</th>
+              <th>Токены</th>
+              <th>LLM</th>
+              <th>Кэш</th>
+              <th>Модели</th>
+              <th>Статусы</th>
+              <th>Маршруты</th>
+            </tr>
+          </thead>
+          <tbody>
+            {(report?.rows ?? []).map((row) => {
+              const latest = row.latest?.summary;
+              const base = row.baseline?.summary;
+              return (
+                <tr key={row.scenarioId} title={row.description}>
+                  <td><b>{row.title}</b></td>
+                  <td>{latest ? `${latest.ok}/${latest.totalRequests} (${latest.errors} ош.)` : "не запускался"}</td>
+                  <td>{latest ? `${(latest.errorRate * 100).toFixed(1)}%` : "—"}</td>
+                  <td>{latest ? `${latest.p50Ms} / ${latest.p95Ms} мс` : "—"}</td>
+                  <td>{latest ? `$${latest.totalCostUsd.toFixed(5)}` : "—"}</td>
+                  <td>{typeof base?.totalCostUsd === "number" ? `$${base.totalCostUsd.toFixed(5)}` : "—"}</td>
+                  <td className={row.costDeltaPct === null ? "" : row.costDeltaPct < 0 ? "bench-delta good" : row.costDeltaPct > 0 ? "bench-delta bad" : "bench-delta"}>{formatDelta(row.costDeltaPct)}</td>
+                  <td>{latest ? latest.totalTokens : "—"}</td>
+                  <td>{latest ? latest.modelCalls : "—"}</td>
+                  <td>{latest ? latest.cacheHits : "—"}</td>
+                  <td>{latest ? latest.models.join(", ") || "—" : "—"}</td>
+                  <td>{latest ? formatRecord(latest.statusCounts) : "—"}</td>
+                  <td>{latest ? formatRecord(latest.routeCounts) : "—"}</td>
+                </tr>
+              );
+            })}
+            {totals ? (
+              <tr className="bench-total-row">
+                <td><b>ИТОГО</b></td>
+                <td>{totals.ok}/{totals.requests} ({totals.errors} ош.)</td>
+                <td>{(totals.errorRate * 100).toFixed(1)}%</td>
+                <td>—</td>
+                <td>${totals.totalCostUsd.toFixed(5)}</td>
+                <td>{totals.baselineComparableScenarios ? `$${totals.baselineCostUsd.toFixed(5)}` : "—"}</td>
+                <td className={totals.baselineSavingsPct === null ? "" : totals.baselineSavingsPct > 0 ? "bench-delta good" : totals.baselineSavingsPct < 0 ? "bench-delta bad" : "bench-delta"}>
+                  {totals.baselineSavingsPct === null ? "—" : `${totals.baselineSavingsPct > 0 ? "−" : "+"}${Math.abs(totals.baselineSavingsPct).toFixed(1)}%`}
+                </td>
+                <td>{totals.totalTokens}</td>
+                <td>{totals.modelCalls}</td>
+                <td>{totals.cacheHits}</td>
+                <td>flash + pro</td>
+                <td />
+                <td />
+              </tr>
+            ) : null}
+          </tbody>
+        </table>
+      </div>
+
+      <h3>Отдельный сценарий</h3>
       <div className="scenario-grid">
         {scenarios.map((scenario) => (
           <button
             key={scenario.id}
             className={`scenario-card ${scenario.id === selectedId ? "active" : ""}`}
+            disabled={busy}
             onClick={() => chooseScenario(scenario)}
           >
             <b>{scenario.title}</b>
@@ -242,61 +349,19 @@ export function BenchmarksPanel({ onDataCleared }: { onDataCleared: () => Promis
       <div className="bench-run-row">
         <label>
           Запросов
-          <input type="number" min={1} max={60} value={requests} onChange={(event) => setRequests(Math.max(1, Math.min(60, Number(event.target.value) || 1)))} />
+          <input type="number" min={1} max={60} value={requests} disabled={busy} onChange={(event) => setRequests(Math.max(1, Math.min(60, Number(event.target.value) || 1)))} />
         </label>
         <label>
           Параллельно
-          <input type="number" min={1} max={10} value={concurrency} onChange={(event) => setConcurrency(Math.max(1, Math.min(10, Number(event.target.value) || 1)))} />
+          <input type="number" min={1} max={10} value={concurrency} disabled={busy} onChange={(event) => setConcurrency(Math.max(1, Math.min(10, Number(event.target.value) || 1)))} />
         </label>
-        <button className="primary" disabled={!selected || loading} onClick={() => void runScenario()}>
-          {loading ? "Выполняю…" : "Запустить сценарий"}
+        <button className="primary" disabled={!selected || busy} onClick={() => void runSelected()}>
+          {loading ? "Выполняю…" : "Запустить выбранный сценарий"}
         </button>
       </div>
       {selected ? <p className="hint">Выбрано: {selected.title}. {selected.description}</p> : null}
       {error ? <div className="alert">{error}</div> : null}
       {message ? <div className="bench-success">{message}</div> : null}
-
-      <h3>Результаты замеров</h3>
-      {runs.length === 0 ? (
-        <p className="hint">Замеров пока нет. Выбери сценарий и нажми «Запустить сценарий».</p>
-      ) : (
-        <div className="bench-results">
-          {runs.map((run) => (
-            <details className="bench-run" key={run.id}>
-              <summary>
-                <b>{run.title}</b> · {new Date(run.createdAt).toLocaleString("ru-RU")} · {run.params.requests} запросов / {run.params.concurrency} параллельно · ok {run.summary.ok}/{run.summary.totalRequests} · ошибки {run.summary.errors} · p95 {run.summary.p95Ms} мс · ${run.summary.totalCostUsd.toFixed(5)} · кэш {run.summary.cacheHits}
-              </summary>
-              <div className="bench-summary-line">
-                <span>Модели: {run.summary.models.join(", ") || "—"}</span>
-                <span>Токены: {run.summary.totalTokens}</span>
-                <span>LLM-вызовы: {run.summary.modelCalls}</span>
-                <span>Статусы: {Object.entries(run.summary.statusCounts).map(([key, value]) => `${key}=${value}`).join(", ")}</span>
-                <span>Маршруты: {Object.entries(run.summary.routeCounts).map(([key, value]) => `${key}=${value}`).join(", ")}</span>
-              </div>
-              <table className="bench-table">
-                <thead>
-                  <tr>
-                    <th>#</th>
-                    <th>Статус</th>
-                    <th>Время</th>
-                    <th>Ответ / ошибка</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {run.results.slice(0, 20).map((result) => (
-                    <tr key={`${run.id}-${result.index}`}>
-                      <td>{result.index + 1}</td>
-                      <td>{result.status === 0 ? "network" : result.status}</td>
-                      <td>{result.durationMs} мс</td>
-                      <td>{(result.error ?? result.answerPreview ?? "").slice(0, 140)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </details>
-          ))}
-        </div>
-      )}
     </div>
   );
 }

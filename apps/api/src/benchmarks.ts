@@ -2,7 +2,7 @@ import { promises as fs } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-export type BenchmarkMode = "repeated" | "simple" | "complex" | "mixed" | "failure" | "rate_limit";
+export type BenchmarkMode = "repeated" | "simple" | "complex" | "mixed" | "failure" | "rate_limit" | "budget";
 
 export type BenchmarkScenario = {
   id: string;
@@ -60,7 +60,7 @@ export const BENCHMARK_SCENARIOS: BenchmarkScenario[] = [
     id: "repeated-simple",
     title: "Повторяющиеся простые запросы",
     description: "Один и тот же простой вопрос несколько раз: проверка кэша, flash-маршрута и нулевой стоимости повторов.",
-    defaultRequests: 10,
+    defaultRequests: 4,
     defaultConcurrency: 1,
     mode: "repeated",
   },
@@ -68,7 +68,7 @@ export const BENCHMARK_SCENARIOS: BenchmarkScenario[] = [
     id: "simple-cheap",
     title: "Простые сценарии на flash",
     description: "Короткие вопросы по каталогу и методичке: должны уходить на дешёвую модель deepseek-flash.",
-    defaultRequests: 8,
+    defaultRequests: 4,
     defaultConcurrency: 2,
     mode: "simple",
   },
@@ -76,7 +76,7 @@ export const BENCHMARK_SCENARIOS: BenchmarkScenario[] = [
     id: "complex-premium",
     title: "Сложные сценарии на pro",
     description: "Составление плана и объяснение выбора: уходит на основную модель deepseek-v4-pro.",
-    defaultRequests: 3,
+    defaultRequests: 1,
     defaultConcurrency: 1,
     mode: "complex",
   },
@@ -84,8 +84,8 @@ export const BENCHMARK_SCENARIOS: BenchmarkScenario[] = [
     id: "mixed-load",
     title: "Смешанная параллельная нагрузка",
     description: "Простые, повторяющиеся и сложные запросы одновременно: очередь, задержки и стоимость.",
-    defaultRequests: 20,
-    defaultConcurrency: 5,
+    defaultRequests: 6,
+    defaultConcurrency: 3,
     mode: "mixed",
   },
   {
@@ -103,6 +103,14 @@ export const BENCHMARK_SCENARIOS: BenchmarkScenario[] = [
     defaultRequests: 35,
     defaultConcurrency: 2,
     mode: "rate_limit",
+  },
+  {
+    id: "budget-guard",
+    title: "Дневной бюджет сервиса",
+    description: "Имитация исчерпанного дневного бюджета: LLM-запросы получают понятный 429 DAILY_BUDGET_EXCEEDED без падения сервиса.",
+    defaultRequests: 3,
+    defaultConcurrency: 1,
+    mode: "budget",
   },
 ];
 
