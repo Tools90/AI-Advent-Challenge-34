@@ -1769,7 +1769,7 @@ app.post("/api/admin/clear", async () => {
       rateLimitWindows: true,
       observerConversations: observerCleared,
     },
-    kept: { telemetry: true, indexes: true, monitoring: true },
+    kept: { telemetry: true, indexes: true, monitoring: true, budget: true },
   };
 });
 

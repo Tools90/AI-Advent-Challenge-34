@@ -69,9 +69,16 @@ async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
   return data;
 }
 
-function formatDelta(value: number | null): string {
+function formatCostChange(value: number | null): string {
   if (value === null) return "—";
-  return `${value > 0 ? "+" : ""}${value.toFixed(1)}%`;
+  if (Math.abs(value) < 0.05) return "без изменений";
+  return value < 0 ? `дешевле на ${Math.abs(value).toFixed(1)}%` : `дороже на ${value.toFixed(1)}%`;
+}
+
+function formatSavings(value: number | null): string {
+  if (value === null) return "—";
+  if (Math.abs(value) < 0.05) return "без изменений";
+  return value > 0 ? `дешевле на ${value.toFixed(1)}%` : `дороже на ${Math.abs(value).toFixed(1)}%`;
 }
 
 function formatRecord(record: Record<string, number> | undefined): string {
@@ -182,7 +189,7 @@ export function BenchmarksPanel({ onDataCleared }: { onDataCleared: () => Promis
   }
 
   async function clearAll() {
-    if (!window.confirm("Очистить пользовательские данные? Тренировки вернутся к 2 предустановленным, история чатов, pending-подтверждения, кэш, лимиты и сводки замеров будут очищены. Телеметрия и индексы сохранятся.")) return;
+    if (!window.confirm("Очистить пользовательские данные? Тренировки вернутся к 2 предустановленным, история чатов, pending-подтверждения, кэш, лимиты и сводки замеров будут очищены. Телеметрия, индексы, мониторинг и дневной бюджет сохранятся.")) return;
     setClearing("all");
     setError("");
     setMessage("");
@@ -234,8 +241,8 @@ export function BenchmarksPanel({ onDataCleared }: { onDataCleared: () => Promis
       </div>
 
       <p className="hint">
-        «Очистить» возвращает 2 предустановленные тренировки и чистит историю чатов, pending, кэш, лимиты и сводки замеров.
-        Телеметрия и индексы не затрагиваются.
+        «Очистить» возвращает 2 предустановленные тренировки и чистит историю чатов, pending, кэш, лимиты, circuit breaker и сводки замеров.
+        Телеметрия, индексы, мониторинг и дневной бюджет не затрагиваются.
       </p>
 
       <div className="bench-run-row">
@@ -253,7 +260,7 @@ export function BenchmarksPanel({ onDataCleared }: { onDataCleared: () => Promis
           <div className="bench-stat"><span>Запросов</span><b>{totals.requests}</b><small>ok {totals.ok} · ошибок {totals.errors}</small></div>
           <div className="bench-stat"><span>Доля ошибок</span><b>{(totals.errorRate * 100).toFixed(1)}%</b><small>по всем сценариям</small></div>
           <div className="bench-stat"><span>Стоимость Day 34</span><b>${totals.totalCostUsd.toFixed(5)}</b><small>токенов {totals.totalTokens}</small></div>
-          <div className="bench-stat"><span>Сопоставимо с Day 33</span><b>{totals.baselineSavingsPct === null ? "—" : `${totals.baselineSavingsPct > 0 ? "−" : "+"}${Math.abs(totals.baselineSavingsPct).toFixed(1)}%`}</b><small>${totals.comparableD34CostUsd.toFixed(5)} против ${totals.baselineCostUsd.toFixed(5)}</small></div>
+          <div className="bench-stat"><span>Изменение стоимости к Day 33</span><b>{formatSavings(totals.baselineSavingsPct)}</b><small>${totals.comparableD34CostUsd.toFixed(5)} против ${totals.baselineCostUsd.toFixed(5)} (сопоставимые сценарии)</small></div>
           <div className="bench-stat"><span>LLM-вызовы / кэш</span><b>{totals.modelCalls} / {totals.cacheHits}</b><small>кэш-хитов</small></div>
         </div>
       ) : null}
@@ -268,16 +275,24 @@ export function BenchmarksPanel({ onDataCleared }: { onDataCleared: () => Promis
         <table className="bench-table bench-final-table">
           <thead>
             <tr>
-              <th>Сценарий</th>
+              <th rowSpan={2}>Сценарий</th>
+              <th colSpan={5} className="bench-group bench-group-base">Day 33 — базовый замер</th>
+              <th colSpan={11} className="bench-group bench-group-after">Day 34 — после оптимизации</th>
+            </tr>
+            <tr>
               <th>Запросы / ошибки</th>
               <th>Ошибки</th>
               <th>p50 / p95</th>
-              <th>Day 34 $</th>
-              <th>Day 33 $</th>
-              <th>Δ</th>
+              <th>Стоимость</th>
               <th>Токены</th>
-              <th>LLM</th>
-              <th>Кэш</th>
+              <th>Запросы / ошибки</th>
+              <th>Ошибки</th>
+              <th>p50 / p95</th>
+              <th>Стоимость</th>
+              <th>Изменение стоимости</th>
+              <th>Токены</th>
+              <th>LLM-вызовы</th>
+              <th>Кэш-хиты</th>
               <th>Модели</th>
               <th>Статусы</th>
               <th>Маршруты</th>
@@ -290,12 +305,16 @@ export function BenchmarksPanel({ onDataCleared }: { onDataCleared: () => Promis
               return (
                 <tr key={row.scenarioId} title={row.description}>
                   <td><b>{row.title}</b></td>
+                  <td>{typeof base?.totalRequests === "number" ? `${base.ok ?? 0}/${base.totalRequests} (${base.errors ?? 0} ош.)` : "—"}</td>
+                  <td>{typeof base?.errorRate === "number" ? `${(base.errorRate * 100).toFixed(1)}%` : "—"}</td>
+                  <td>{typeof base?.p50Ms === "number" && typeof base?.p95Ms === "number" ? `${base.p50Ms} / ${base.p95Ms} мс` : "—"}</td>
+                  <td>{typeof base?.totalCostUsd === "number" ? `$${base.totalCostUsd.toFixed(5)}` : "—"}</td>
+                  <td>{typeof base?.totalTokens === "number" ? base.totalTokens : "—"}</td>
                   <td>{latest ? `${latest.ok}/${latest.totalRequests} (${latest.errors} ош.)` : "не запускался"}</td>
                   <td>{latest ? `${(latest.errorRate * 100).toFixed(1)}%` : "—"}</td>
                   <td>{latest ? `${latest.p50Ms} / ${latest.p95Ms} мс` : "—"}</td>
                   <td>{latest ? `$${latest.totalCostUsd.toFixed(5)}` : "—"}</td>
-                  <td>{typeof base?.totalCostUsd === "number" ? `$${base.totalCostUsd.toFixed(5)}` : "—"}</td>
-                  <td className={row.costDeltaPct === null ? "" : row.costDeltaPct < 0 ? "bench-delta good" : row.costDeltaPct > 0 ? "bench-delta bad" : "bench-delta"}>{formatDelta(row.costDeltaPct)}</td>
+                  <td className={row.costDeltaPct === null ? "" : row.costDeltaPct < 0 ? "bench-delta good" : row.costDeltaPct > 0 ? "bench-delta bad" : "bench-delta"}>{formatCostChange(row.costDeltaPct)}</td>
                   <td>{latest ? latest.totalTokens : "—"}</td>
                   <td>{latest ? latest.modelCalls : "—"}</td>
                   <td>{latest ? latest.cacheHits : "—"}</td>
@@ -308,13 +327,17 @@ export function BenchmarksPanel({ onDataCleared }: { onDataCleared: () => Promis
             {totals ? (
               <tr className="bench-total-row">
                 <td><b>ИТОГО</b></td>
+                <td>—</td>
+                <td>—</td>
+                <td>—</td>
+                <td>{totals.baselineComparableScenarios ? `$${totals.baselineCostUsd.toFixed(5)}` : "—"}</td>
+                <td>—</td>
                 <td>{totals.ok}/{totals.requests} ({totals.errors} ош.)</td>
                 <td>{(totals.errorRate * 100).toFixed(1)}%</td>
                 <td>—</td>
                 <td>${totals.totalCostUsd.toFixed(5)}</td>
-                <td>{totals.baselineComparableScenarios ? `$${totals.baselineCostUsd.toFixed(5)}` : "—"}</td>
                 <td className={totals.baselineSavingsPct === null ? "" : totals.baselineSavingsPct > 0 ? "bench-delta good" : totals.baselineSavingsPct < 0 ? "bench-delta bad" : "bench-delta"}>
-                  {totals.baselineSavingsPct === null ? "—" : `${totals.baselineSavingsPct > 0 ? "−" : "+"}${Math.abs(totals.baselineSavingsPct).toFixed(1)}%`}
+                  {formatSavings(totals.baselineSavingsPct)}
                 </td>
                 <td>{totals.totalTokens}</td>
                 <td>{totals.modelCalls}</td>

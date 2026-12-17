@@ -118,7 +118,12 @@ p { margin-top: 0; }
 .bench-stat b { color: #e8eef8; font-size: 16px; }
 .bench-stat small { color: #7d91aa; font-size: 10px; line-height: 1.4; }
 .bench-table-wrap { overflow-x: auto; border: 1px solid #22334a; border-radius: 11px; background: #0b1422; }
-.bench-final-table { min-width: 1050px; margin-top: 0; }
+.bench-final-table { min-width: 1500px; margin-top: 0; }
+.bench-group { text-align: center !important; font-size: 10px !important; letter-spacing: 0.4px; border-top: 0 !important; }
+.bench-group-base { background: #101a2b; color: #9fb0c6; }
+.bench-group-after { background: #0d2837; color: #a5f3fc; }
+.bench-final-table thead tr:nth-child(2) th:nth-child(6),
+.bench-final-table tbody td:nth-child(7) { border-left: 2px solid #2b4d63; }
 .bench-final-table th, .bench-final-table td { border-top: 1px solid #1e2c40; padding: 7px 8px; white-space: nowrap; }
 .bench-final-table tbody tr:first-child td { border-top: 0; }
 .bench-final-table td:first-child { white-space: normal; min-width: 170px; }
